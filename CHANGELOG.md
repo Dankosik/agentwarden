@@ -7,6 +7,18 @@ section of the tagged version as its release notes.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+### Removed
+
+- **Rule `idle-antigravity-restart`:** Removed automatic idle quitting and
+  relaunching of Antigravity desktop apps (`Antigravity.app`, `Antigravity
+  US.app`, and clones) so unattended overnight agent sessions and multi-profile
+  launcher setups sharing a single `.app` bundle (such as `paragravity`) are
+  never interrupted or left closed. Antigravity desktop apps remain visible in
+  `agentwarden status`, and orphaned `sidecar_sdk`, `language_server`, and MCP
+  helpers continue to be reaped by `orphan` after exit.
+
 ## [0.2.0] - 2026-11-27
 
 Dynamic multi-agent discovery across Antigravity (including renamed/proxy-wrapped
@@ -208,7 +220,8 @@ First release, for macOS on Apple Silicon and Intel.
 - `install.sh`: install or upgrade from GitHub Releases with checksum
   verification.
 
-[Unreleased]: https://github.com/Dankosik/agentwarden/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Dankosik/agentwarden/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Dankosik/agentwarden/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Dankosik/agentwarden/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/Dankosik/agentwarden/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Dankosik/agentwarden/compare/v0.1.1...v0.1.2

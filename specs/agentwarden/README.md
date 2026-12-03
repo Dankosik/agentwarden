@@ -131,9 +131,9 @@ unproven.
 | `orphan` | A helper process whose agent parent has exited (PPID 1), with its descendants (excluding VCS/system utilities such as `git`, `ssh`, `gpg`): one previously seen serving a live agent (`known_helpers`), one whose command line matches a distinctive configured MCP server, an orphaned Antigravity `sidecar_sdk`, an orphaned desktop-bundled Antigravity `language_server` with `--host_bridge_url=`, or a childless `opencode-pty` when no OpenCode app/CLI/service is alive | Older than 120 s, and only while launchd's job list is readable | No live session can use it again |
 | `idle-claude-session` | Every MCP server child tree of a Claude Code session (desktop or terminal CLI) whose own CPU time has not grown beyond timer noise for the idle window, that started no process in it, and that runs no shell, nested external agent, or non-helper terminal command. Under a TTY-attached `claude` CLI session, only direct children matching configured MCP pool signatures on the exact inherited controlling TTY (and their non-shell, non-agent, same-TTY workers) qualify | Idle window chosen by pressure (below) | Claude Code restarts a stopped stdio MCP server on the next tool call (R1, observed twice); terminal `claude` CLI spawns stdio MCP servers over pipes/sockets while inheriting the parent TTY |
 | `idle-codex-restart` | Any desktop app hosting a bundled Codex runtime (`ChatGPT.app`, `Codex.app`, or clones), quit gracefully and relaunched via its exact bundle | All [idle desktop restart conditions](#idle-codex-restart) hold | Codex reports individually killed MCP servers as "not connected" (R1); saved threads persist on disk and restarting frees every leaked pool (swap 23.3 → 5.1 GB observed) |
-| `idle-antigravity-restart` | Any desktop app hosting Antigravity's `language_server` (`Antigravity.app`, `Antigravity US.app`, or arbitrarily renamed clones), quit gracefully (plus graceful SIGTERM to `language_server` if it lingers) and relaunched via its exact bundle | All [idle desktop restart conditions](#idle-codex-restart) hold, tracking each instance's `--app_data_dir` (`~/.gemini/<name>`, default `antigravity`) independently | Conversations persist on disk; restarting frees leaked renderers, `language_server`, sidecars, and MCP pools |
 | `idle-opencode-restart` | An idle OpenCode desktop app (and its detached `opencode-cli serve --service` only when no external CLI client is open), quit gracefully and relaunched via its exact bundle | All [idle desktop restart conditions](#idle-codex-restart) hold, using real SQLite session/message timestamps (`opencode.db`) + `prompt-history.jsonl` | Sessions persist in SQLite; SIGTERM-only shutdown preserves WAL integrity |
 | `idle-opencode-service` | A headless `opencode-cli serve --service` daemon when no OpenCode desktop app or CLI client is running (SIGTERM only, never SIGKILL) | Idle 60 min under Warning / 15 min under Critical (or 30 min idle + user away 30 min + ≥ 1 GB under Normal), with no running commands/shells/TTY/nested agents | OpenCode restarts the service on demand; SIGTERM-only preserves the SQLite database |
+| Antigravity desktop apps | Never | Never auto-restarted while running | Multi-profile/launcher setups (e.g. `paragravity` sharing one `.app` bundle) and unattended overnight agents break when LaunchServices relaunches or quits the app; orphaned `sidecar_sdk`, `language_server`, and MCP helpers are still reaped by `orphan` after exit |
 | Live Codex / Antigravity / OpenCode / `other` MCP helpers one by one | Never | Never stopped while their parent is alive | Those agents do not reliably lazy-restart killed stdio MCP servers (or have unproven restart semantics) |
 
 **Idle is measured on the session, not on the server.** Some servers spend CPU
@@ -146,16 +146,17 @@ sleeping, every session's clock starts again.
 
 ### Idle Codex restart
 
-Owner decision 2026-10-06 (extended to Antigravity/clones and OpenCode desktop
-apps): agentwarden restarts idle desktop agent apps as a whole because their
-leaked runtime and MCP pools cannot be reclaimed safely one by one. Defaults are
-fixed in code:
+Owner decision 2026-10-06 (extended to OpenCode desktop apps): agentwarden
+restarts idle Codex and OpenCode desktop agent apps as a whole because their
+leaked runtime and MCP pools cannot be reclaimed safely one by one. Antigravity
+desktop apps are intentionally excluded from idle restarts. Defaults are fixed
+in code:
 
 | Condition | Default | Signal (no root needed, checked on the owner's machine) |
 | --- | --- | --- |
-| No agent turn activity | 30 minutes | Codex: no `~/.codex/sessions/**/rollout-*.jsonl` modified. Antigravity: no conversation/summary write in `~/.gemini/<--app_data_dir>` (default `antigravity`). OpenCode: no real session/message/part timestamp in `opencode.db` (via read-only `sqlite3`, ignoring background `kv` WAL ticks and `opencode.log`) or `prompt-history.jsonl` write. In all cases: nothing running under the app except MCP/runtime pool members — no shell, no TTY process, no `codex exec`, no nested external agent (`claude`, `codex`, `opencode`, `agy`), and no non-pool command |
+| No agent turn activity | 30 minutes | Codex: no `~/.codex/sessions/**/rollout-*.jsonl` modified. OpenCode: no real session/message/part timestamp in `opencode.db` (via read-only `sqlite3`, ignoring background `kv` WAL ticks and `opencode.log`) or `prompt-history.jsonl` write. In all cases: nothing running under the app except MCP/runtime pool members — no shell, no TTY process, no `codex exec`, no nested external agent (`claude`, `codex`, `opencode`, `agy`), and no non-pool command |
 | Nobody at the machine | 30 minutes | HID idle time from `IOHIDSystem` |
-| Worth restarting | ≥ 1 GB, or ≥ 512 MB under Warning or Critical pressure | Footprint (R4), pressure level (Codex: runtimes subtree; Antigravity: app tree minus active commands; OpenCode: app tree + attached service minus active commands) |
+| Worth restarting | ≥ 1 GB, or ≥ 512 MB under Warning or Critical pressure | Footprint (R4), pressure level (Codex: runtimes subtree; OpenCode: app tree + attached service minus active commands) |
 | Not too often | At most once per 6 hours per bundle | Persisted per-bundle restart timestamps |
 
 Restart sequence: ask the app to quit gracefully via SIGTERM; if it has not

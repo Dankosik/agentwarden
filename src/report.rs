@@ -251,19 +251,6 @@ pub fn watch_pass_cached(
                     need_footprint_gated_check = true;
                 }
             }
-            for (data_dir, app_age) in &needs.antigravity_app_ages {
-                let activity_at = system.antigravity_activity_at_dir(&snapshot, data_dir, cutoff);
-                snapshot
-                    .antigravity_activities
-                    .insert(data_dir.clone(), activity_at);
-                if data_dir == DEFAULT_ANTIGRAVITY_DATA_DIR {
-                    snapshot.antigravity_activity_at = activity_at;
-                }
-                let idle = activity_at.map_or(*app_age, |at| snapshot.taken_at.saturating_sub(at));
-                if idle >= rules::CODEX_IDLE_SECS {
-                    need_footprint_gated_check = true;
-                }
-            }
             if let Some(age) = needs.opencode_app_age.or(needs.opencode_service_normal_age) {
                 if !opencode_probed {
                     snapshot.opencode_activity_at = system.opencode_activity_at(&snapshot);
@@ -1348,7 +1335,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_clone_late_quit_reopens_exact_bundle_and_renders_text() {
+    fn opencode_late_quit_reopens_exact_bundle_and_antigravity_is_not_restarted() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().to_owned());
         let mut snap = Snapshot {
@@ -1357,6 +1344,7 @@ mod tests {
             pressure: crate::model::Pressure::Warning,
             user_idle_secs: Some(45 * 60),
             antigravity_activity_at: Some(1_795_725_000 - 40 * 60),
+            opencode_activity_at: Some(1_795_725_000 - 40 * 60),
             launchd_jobs: Some(Vec::new()),
             ..Snapshot::default()
         };
@@ -1378,6 +1366,24 @@ mod tests {
             90_000,
             4096,
         );
+        crate::owners::tests::add_proc(
+            &mut snap,
+            55000,
+            1,
+            "/Applications/OpenCode.app/Contents/MacOS/OpenCode",
+            "OpenCode",
+            90_000,
+            1500,
+        );
+        crate::owners::tests::add_proc(
+            &mut snap,
+            55001,
+            55000,
+            "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+            "opencode-cli serve --port 4096",
+            90_000,
+            500,
+        );
         let system = FakeSystem::default();
         for p in &snap.processes {
             system
@@ -1393,26 +1399,28 @@ mod tests {
         let rendered = text(&status);
         assert!(rendered.contains("Antigravity US"), "{rendered}");
         assert!(rendered.contains("desktop apps:"), "{rendered}");
+        assert_eq!(status.planned.len(), 1);
 
-        // App refuses SIGTERM for 60s -> recorded Refused and saved in pending_relaunches.
-        machine.system.immortal.insert(44215);
+        // OpenCode refuses SIGTERM for 60s -> recorded Refused and saved in pending_relaunches.
+        // Antigravity US is never touched.
+        machine.system.immortal.insert(55000);
         let first = pass(&machine, &store, true).unwrap();
-        assert_eq!(first.applied[0].rule, "idle-antigravity-restart");
+        assert_eq!(first.applied.len(), 1);
+        assert_eq!(first.applied[0].rule, "idle-opencode-restart");
         assert_eq!(first.applied[0].outcome, Outcome::Refused);
         assert!(machine.system.launched.borrow().is_empty());
 
-        // App finishes quitting late; next pass relaunches the exact Antigravity US bundle.
-        machine.system.alive.borrow_mut().remove(&44215);
-        machine.system.alive.borrow_mut().remove(&44926);
+        // OpenCode finishes quitting late; next pass relaunches its exact bundle.
+        machine.system.alive.borrow_mut().remove(&55000);
+        machine.system.alive.borrow_mut().remove(&55001);
         machine.snapshot.borrow_mut().taken_at += 60;
         let second = pass(&machine, &store, true).unwrap();
-        assert_eq!(second.applied[0].rule, "idle-antigravity-restart");
+        assert_eq!(second.applied.len(), 1);
+        assert_eq!(second.applied[0].rule, "idle-opencode-restart");
         assert_eq!(second.applied[0].outcome, Outcome::Restarted);
         assert_eq!(
             *machine.system.launched.borrow(),
-            [std::path::PathBuf::from(
-                "/Users/u/Applications/Antigravity US.app"
-            )]
+            [std::path::PathBuf::from("/Applications/OpenCode.app")]
         );
     }
 
@@ -1585,7 +1593,7 @@ mod tests {
             .unwrap();
         assert_eq!(cursor.agent, crate::model::AgentKind::Other);
         assert_eq!(cursor.idle_secs, None);
-        assert_eq!(report.planned.len(), 1);
+        assert!(report.planned.is_empty());
         let rendered = text(&report);
         assert!(rendered.contains("other (Cursor, pid 300)"), "{rendered}");
         assert!(

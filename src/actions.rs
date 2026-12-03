@@ -600,25 +600,6 @@ pub(crate) mod tests {
         let rec = &execute(&ok_sys, std::slice::from_ref(&action), 501)[0];
         assert_eq!(rec.outcome, Outcome::Stopped);
 
-        // Antigravity US clone bundle restart.
-        let ag_action = Action::RestartApp {
-            rule: Rule::IdleAntigravityRestart,
-            agent: crate::model::AgentKind::Antigravity,
-            app: target(44215),
-            app_exe: "/Users/u/Applications/Antigravity US.app/Contents/MacOS/Antigravity.real"
-                .into(),
-            service: None,
-            footprint_bytes: 18u64 << 30,
-            reason: "idle".into(),
-        };
-        let ag_sys = system(&[44215]);
-        let rec = &execute(&ag_sys, &[ag_action], 501)[0];
-        assert_eq!(rec.outcome, Outcome::Restarted);
-        assert_eq!(
-            *ag_sys.launched.borrow(),
-            [PathBuf::from("/Users/u/Applications/Antigravity US.app")]
-        );
-
         // OpenCode desktop restart stops attached service before relaunching app.
         let oc_action = Action::RestartApp {
             rule: Rule::IdleOpencodeRestart,
