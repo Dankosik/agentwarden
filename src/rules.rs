@@ -3,13 +3,12 @@
 
 use compact_str::CompactString;
 use serde::Serialize;
-use smallvec::SmallVec;
 
 use crate::{
     model::{AgentKind, Identity, Pressure, SessionMode, Snapshot},
     owners::{
-        DEFAULT_ANTIGRAVITY_DATA_DIR, DesktopApp, Ownership, is_agent_host, is_antigravity_cli,
-        is_codex, is_opencode_runtime, is_shell,
+        DesktopApp, Ownership, is_agent_host, is_antigravity_cli, is_codex, is_opencode_runtime,
+        is_shell,
     },
     state::State,
 };
@@ -37,7 +36,6 @@ pub enum Rule {
     Orphan,
     IdleClaudeSession,
     IdleCodexRestart,
-    IdleAntigravityRestart,
     IdleOpencodeRestart,
     IdleOpencodeService,
 }
@@ -48,7 +46,6 @@ impl Rule {
             Self::Orphan => "orphan",
             Self::IdleClaudeSession => "idle-claude-session",
             Self::IdleCodexRestart => "idle-codex-restart",
-            Self::IdleAntigravityRestart => "idle-antigravity-restart",
             Self::IdleOpencodeRestart => "idle-opencode-restart",
             Self::IdleOpencodeService => "idle-opencode-service",
         }
@@ -57,9 +54,8 @@ impl Rule {
     pub fn for_app_restart(agent: AgentKind) -> Self {
         match agent {
             AgentKind::Codex => Self::IdleCodexRestart,
-            AgentKind::Antigravity => Self::IdleAntigravityRestart,
             AgentKind::Opencode => Self::IdleOpencodeRestart,
-            AgentKind::Claude | AgentKind::Other => Self::IdleCodexRestart,
+            AgentKind::Antigravity | AgentKind::Claude | AgentKind::Other => Self::IdleCodexRestart,
         }
     }
 }
@@ -97,7 +93,7 @@ pub enum Action {
         footprint_bytes: u64,
         reason: String,
     },
-    /// Quit an idle desktop agent app (Antigravity / Antigravity US / OpenCode)
+    /// Quit an idle desktop agent app (OpenCode)
     /// and start its exact bundle again in the background.
     RestartApp {
         rule: Rule,
@@ -291,8 +287,6 @@ pub fn has_stop_candidates(snapshot: &Snapshot, ownership: &Ownership, state: &S
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IdleProbeNeeds {
     pub codex_app_age: Option<u64>,
-    /// Per-`--app_data_dir` max Antigravity desktop app age `(dir_name, age_secs)`.
-    pub antigravity_app_ages: SmallVec<[(CompactString, u64); 2]>,
     pub opencode_app_age: Option<u64>,
     pub opencode_service_pressure_idle: bool,
     pub opencode_service_normal_age: Option<u64>,
@@ -301,7 +295,6 @@ pub struct IdleProbeNeeds {
 impl IdleProbeNeeds {
     pub fn needs_user_idle(&self) -> bool {
         self.codex_app_age.is_some()
-            || !self.antigravity_app_ages.is_empty()
             || self.opencode_app_age.is_some()
             || self.opencode_service_normal_age.is_some()
     }
@@ -339,23 +332,6 @@ pub fn idle_probe_needs(
                         .map_or(process.age_secs, |prev| prev.max(process.age_secs)),
                 );
             }
-            AgentKind::Antigravity => {
-                let dir = app
-                    .data_dir
-                    .as_deref()
-                    .unwrap_or(DEFAULT_ANTIGRAVITY_DATA_DIR);
-                if let Some((_, age)) = needs
-                    .antigravity_app_ages
-                    .iter_mut()
-                    .find(|(d, _)| d.as_str() == dir)
-                {
-                    *age = (*age).max(process.age_secs);
-                } else {
-                    needs
-                        .antigravity_app_ages
-                        .push((CompactString::from(dir), process.age_secs));
-                }
-            }
             AgentKind::Opencode => {
                 needs.opencode_app_age = Some(
                     needs
@@ -363,7 +339,7 @@ pub fn idle_probe_needs(
                         .map_or(process.age_secs, |prev| prev.max(process.age_secs)),
                 );
             }
-            AgentKind::Claude | AgentKind::Other => continue,
+            AgentKind::Antigravity | AgentKind::Claude | AgentKind::Other => continue,
         }
     }
 
@@ -499,9 +475,8 @@ fn desktop_app_restart(
     }
     let activity_at = match app.agent {
         AgentKind::Codex => snapshot.codex_activity_at,
-        AgentKind::Antigravity => snapshot.antigravity_activity_for(app.data_dir.as_deref()),
         AgentKind::Opencode => snapshot.opencode_activity_at,
-        AgentKind::Claude | AgentKind::Other => return None,
+        AgentKind::Antigravity | AgentKind::Claude | AgentKind::Other => return None,
     };
     let agent_idle = activity_at.map_or(process.age_secs, |at| now.saturating_sub(at));
     if agent_idle < CODEX_IDLE_SECS {
@@ -531,31 +506,19 @@ fn desktop_app_restart(
                 pressure
             ),
         }),
-        AgentKind::Antigravity | AgentKind::Opencode => {
-            let service = match app.agent {
-                AgentKind::Opencode => {
-                    // Only stop the detached OpenCode service when no external CLI
-                    // client is sharing it.
-                    let has_cli = ownership
-                        .agent_sessions
-                        .iter()
-                        .any(|s| s.agent == AgentKind::Opencode && s.mode != SessionMode::Service);
-                    if has_cli {
-                        None
-                    } else {
-                        app.attached_service
-                            .and_then(|pid| ownership.process(snapshot, pid))
-                            .map(|svc| target(snapshot, svc))
-                    }
-                }
-                // After Antigravity's main process exits, gracefully SIGTERM
-                // its `language_server` if it did not exit with the main app.
-                AgentKind::Antigravity => app
-                    .runtimes
-                    .first()
-                    .and_then(|&pid| ownership.process(snapshot, pid))
-                    .map(|rt| target(snapshot, rt)),
-                AgentKind::Codex | AgentKind::Claude | AgentKind::Other => None,
+        AgentKind::Opencode => {
+            // Only stop the detached OpenCode service when no external CLI
+            // client is sharing it.
+            let has_cli = ownership
+                .agent_sessions
+                .iter()
+                .any(|s| s.agent == AgentKind::Opencode && s.mode != SessionMode::Service);
+            let service = if has_cli {
+                None
+            } else {
+                app.attached_service
+                    .and_then(|pid| ownership.process(snapshot, pid))
+                    .map(|svc| target(snapshot, svc))
             };
             Some(Action::RestartApp {
                 rule: Rule::for_app_restart(app.agent),
@@ -574,7 +537,7 @@ fn desktop_app_restart(
                 ),
             })
         }
-        AgentKind::Claude | AgentKind::Other => None,
+        AgentKind::Antigravity | AgentKind::Claude | AgentKind::Other => None,
     }
 }
 
@@ -892,11 +855,11 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_clone_restarts_only_when_idle_and_blocks_on_nested_codex_or_tty() {
+    fn antigravity_desktop_app_is_never_restarted_when_idle() {
         let mut snapshot = Snapshot {
             taken_at: 1_795_725_000,
             user: 501,
-            pressure: Pressure::Warning,
+            pressure: Pressure::Critical,
             user_idle_secs: Some(45 * 60),
             antigravity_activity_at: Some(1_795_725_000 - 40 * 60),
             launchd_jobs: Some(vec![]),
@@ -931,60 +894,9 @@ mod tests {
         );
         let state = State::default();
         let ownership = Ownership::new(&snapshot, &BTreeSet::new());
-        let actions = plan(&snapshot, &ownership, &state);
-        assert_eq!(rules(&actions), [(Rule::IdleAntigravityRestart, 44215)]);
-        // Antigravity restart includes `language_server` as a graceful companion target.
-        let Action::RestartApp { service, .. } = &actions[0] else {
-            panic!("expected RestartApp");
-        };
-        assert_eq!(service.as_ref().map(|t| t.identity.pid), Some(44926));
-
-        // Nested codex CLI under language_server blocks restart!
-        let mut with_codex = snapshot.clone();
-        crate::owners::tests::add_proc(
-            &mut with_codex,
-            50000,
-            44926,
-            "/Users/u/.nvm/versions/node/v26/bin/codex",
-            "codex exec review",
-            500,
-            100,
-        );
-        let ownership = Ownership::new(&with_codex, &BTreeSet::new());
-        assert!(plan(&with_codex, &ownership, &state).is_empty());
-
-        // Active TTY command under language_server blocks restart!
-        let mut with_tty = snapshot.clone();
-        with_tty.push_process(
-            50001,
-            44926,
-            501,
-            "start-50001",
-            10,
-            true,
-            0,
-            Some(20 << 20),
-            "/opt/homebrew/bin/python3",
-            "python3 script.py",
-        );
-        let ownership = Ownership::new(&with_tty, &BTreeSet::new());
-        assert!(plan(&with_tty, &ownership, &state).is_empty());
-
-        // Recent conversation write blocks restart!
-        let mut active_conv = snapshot.clone();
-        active_conv.antigravity_activity_at = Some(active_conv.taken_at - 60);
-        let ownership = Ownership::new(&active_conv, &BTreeSet::new());
-        assert!(plan(&active_conv, &ownership, &state).is_empty());
-
-        // Per-bundle cooldown blocks repeat restart of Antigravity US only.
-        let mut cooled = State::default();
-        cooled.record_restart(
-            crate::model::AgentKind::Antigravity,
-            "/Users/u/Applications/Antigravity US.app",
-            snapshot.taken_at - 3600,
-        );
-        let ownership = Ownership::new(&snapshot, &BTreeSet::new());
-        assert!(plan(&snapshot, &ownership, &cooled).is_empty());
+        let needs = super::idle_probe_needs(&snapshot, &ownership, &state);
+        assert!(!needs.needs_user_idle());
+        assert!(plan(&snapshot, &ownership, &state).is_empty());
     }
 
     #[test]
@@ -1400,9 +1312,9 @@ mod tests {
 
         let ownership = Ownership::new(&snapshot, &BTreeSet::new());
         let needs = super::idle_probe_needs(&snapshot, &ownership, &State::default());
-        assert_eq!(needs.antigravity_app_ages.len(), 2);
+        assert!(!needs.needs_user_idle());
 
         let actions = plan(&snapshot, &ownership, &State::default());
-        assert_eq!(rules(&actions), [(Rule::IdleAntigravityRestart, 200)]);
+        assert!(actions.is_empty());
     }
 }

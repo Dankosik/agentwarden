@@ -18,7 +18,7 @@ contract; this file owns where each responsibility lives.
 | `src/model.rs` | The snapshot: processes (with compact `StrSpan` arena and `tty_id`), `AgentKind`, `SessionMode`, pressure, swap, idle time, per-agent activity maps, MCP `ServerSignature` matching (including package runners) |
 | `src/owners.rs` | Dynamic ownership tree: Claude Code sessions, desktop apps (Codex, Antigravity and renamed clones, OpenCode, and generic MCP-hosting `other` IDEs), CLI/service/subagent sessions, inherited-TTY safety checks, and orphans (including `sidecar_sdk`, orphaned desktop `language_server`, and childless `opencode-pty`) |
 | `src/state.rs` | What passes remember: known helpers, Claude session CPU activity, last swap, per-bundle app restart timestamps, and pending late-quit relaunches |
-| `src/rules.rs` | The 6 rules (`orphan`, `idle-claude-session`, `idle-codex-restart`, `idle-antigravity-restart`, `idle-opencode-restart`, `idle-opencode-service`), lazy `IdleProbeNeeds`, and constants, as pure functions of snapshot, ownership and state |
+| `src/rules.rs` | The 5 rules (`orphan`, `idle-claude-session`, `idle-codex-restart`, `idle-opencode-restart`, `idle-opencode-service`), lazy `IdleProbeNeeds`, and constants, as pure functions of snapshot, ownership and state |
 | `src/actions.rs` | Revalidation, `Stop`, `StopGraceful`, desktop app restart sequences (`RestartCodex`, `RestartApp`), and the `System` trait |
 | `src/store.rs` | State file, stamp-validated state cache, and the bounded action log |
 | `src/report.rs` | One pass (`pass`), lazy watch pass (`watch_pass_cached`), and text/JSON report rendering |
