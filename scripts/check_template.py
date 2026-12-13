@@ -17,23 +17,32 @@ def check(root):
     manifest = json.loads((root / ".agents/skills-source.json").read_text(encoding="utf-8"))
     if not re.fullmatch(r"[0-9a-f]{40}", manifest["revision"]):
         raise ValueError("skills source must identify an immutable commit")
-    actual = {p.relative_to(root).as_posix() for p in (root / ".agents/skills").glob("*/SKILL.md")}
-    if actual != set(manifest["files"]) or not actual:
+    files = manifest["files"]
+    actual_all = {p.relative_to(root).as_posix() for p in (root / ".agents/skills").rglob("*.md")}
+    actual_skills = {p.relative_to(root).as_posix() for p in (root / ".agents/skills").glob("*/SKILL.md")}
+    if actual_all != set(files) or not actual_skills:
         raise ValueError("vendored skill inventory differs from its manifest")
-    for relative, expected in manifest["files"].items():
+    for relative, expected in files.items():
         path = root / relative
-        if not re.fullmatch(r"\.agents/skills/[a-z0-9-]+/SKILL\.md", relative) or path.is_symlink() or path.parent.is_symlink():
+        if not re.fullmatch(r"\.agents/skills/[a-z0-9-]+/(SKILL\.md|references/[a-z0-9-]+\.md)", relative):
             raise ValueError("unsafe skill path: " + relative)
+        cur = root / ".agents/skills"
+        for part in Path(relative).relative_to(".agents/skills").parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValueError("unsafe symlink in skill path: " + relative)
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError("skill differs from its pinned source: " + relative)
-        text = data.decode("utf-8")
-        if not text.startswith("---\nname: " + path.parent.name + "\n") or "\ndescription: " not in text.split("---", 2)[1]:
-            raise ValueError("invalid skill metadata: " + relative)
+        if path.name == "SKILL.md":
+            text = data.decode("utf-8")
+            if not text.startswith("---\nname: " + path.parent.name + "\n") or "\ndescription: " not in text.split("---", 2)[1]:
+                raise ValueError("invalid skill metadata: " + relative)
 
     # Repository-local Markdown links should not depend on an author's machine.
     docs = [root / name for name in ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md"]]
     docs += list((root / "docs").rglob("*.md")) + list((root / "specs").rglob("*.md"))
+    docs += [root / rel for rel in sorted(files)]
     for path in docs:
         text = path.read_text(encoding="utf-8")
         for target in re.findall(r"\]\(([^)\s]+)\)", text):
@@ -42,7 +51,7 @@ def check(root):
             local = target.split("#", 1)[0]
             if local.startswith("/") or not (path.parent / local).exists():
                 raise ValueError("broken or nonportable link in " + str(path.relative_to(root)) + ": " + target)
-    print("Validated " + str(len(actual)) + " pinned skills and repository documentation links.")
+    print("Validated " + str(len(actual_skills)) + " pinned skills and repository documentation links.")
 
 
 def consumer(root):
