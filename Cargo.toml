@@ -27,14 +27,14 @@ env_logger = { version = "0.11.11", default-features = false, features = ["auto-
 globset = "0.4.20"
 ignore = "0.4.33"
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
-itertools = "0.15.0"
+itertools = "0.16.0"
 log = "0.4.34"
 tempfile = "3.27.0"
-walkdir = "2.5.0"
+walkdir = "3.0.0"
 
 # Process signals, user IDs, and pipe polling on macOS; std has no safe API.
 [target.'cfg(target_os = "macos")'.dependencies]
-nix = { version = "0.31.3", default-features = false, features = ["poll", "signal", "user"] }
+nix = { version = "0.32.0", default-features = false, features = ["poll", "signal", "user"] }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
